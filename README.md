@@ -1,9 +1,9 @@
 # RAG-Based College FAQ Chatbot
 
-A Streamlit chatbot that searches a supplied college FAQ CSV with Sentence
-Transformers and FAISS, then sends only the retrieved FAQ rows and the user's
-question to a Groq-hosted open-weight LLM. If retrieval does not find relevant
-dataset records, it returns:
+A Streamlit chatbot that searches a supplied college FAQ CSV with `all-MiniLM-L6-v2`
+(via lightweight ONNX Runtime) and FAISS, then sends only the retrieved FAQ rows
+and the user's question to a Groq-hosted open-weight LLM. If retrieval does not
+find relevant dataset records, it returns:
 
 > I could not find this information in the provided dataset.
 
@@ -15,7 +15,8 @@ dataset before using it for real admissions decisions.
 
 - Reads CSV or JSON data with `question` and `answer` columns.
 - Drops blank and duplicate question/answer records.
-- Embeds FAQ records with `sentence-transformers/all-MiniLM-L6-v2`.
+- Embeds FAQ records with `Qdrant/all-MiniLM-L6-v2-onnx` via `onnxruntime`
+  (low-memory CPU inference without PyTorch).
 - Uses a normalized FAISS inner-product index (cosine similarity) with top-k
   retrieval and a configurable similarity threshold.
 - Includes dataset-only generation instructions and refuses to call the LLM

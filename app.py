@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 import streamlit as st
 from dotenv import load_dotenv
 from groq import APIError
-from sentence_transformers import SentenceTransformer
 
 from src.chatbot import DatasetChatbot
 from src.data_loader import load_faq_dataset
 from src.llm import GroqAnswerGenerator
-from src.retriever import FaissRetriever
+from src.retriever import FaissRetriever, OnnxSentenceEncoder
 
 ROOT = Path(__file__).resolve().parent
 DATASET_PATH = ROOT / "data" / "college_faq.csv"
-EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+EMBEDDING_MODEL = "Qdrant/all-MiniLM-L6-v2-onnx"
 load_dotenv(ROOT / ".env")
 
 
@@ -24,7 +29,7 @@ load_dotenv(ROOT / ".env")
 def create_chatbot() -> DatasetChatbot:
     documents = load_faq_dataset(DATASET_PATH)
     answer_generator = GroqAnswerGenerator()
-    encoder = SentenceTransformer(EMBEDDING_MODEL)
+    encoder = OnnxSentenceEncoder(EMBEDDING_MODEL)
     retriever = FaissRetriever(documents, encoder, top_k=3, similarity_threshold=0.34)
     return DatasetChatbot(retriever, answer_generator)
 
@@ -37,7 +42,7 @@ st.caption(
 
 with st.sidebar:
     st.subheader("About this project")
-    st.write("Retrieval: Sentence Transformers + FAISS")
+    st.write("Retrieval: all-MiniLM-L6-v2 (ONNX) + FAISS")
     st.write("Answer generation: Groq-hosted open-weight LLM")
     st.write("Dataset: `data/college_faq.csv`")
     st.info("Questions not supported by the dataset receive a clear fallback.")

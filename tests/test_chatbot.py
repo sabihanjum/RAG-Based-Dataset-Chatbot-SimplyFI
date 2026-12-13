@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import csv
+import json
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from src.chatbot import DatasetChatbot
 from src.data_loader import FAQDocument, load_faq_dataset
 from src.llm import FALLBACK_ANSWER
-from src.retriever import FaissRetriever, RetrievedDocument
+from src.retriever import FaissRetriever, OnnxSentenceEncoder, RetrievedDocument
 
 
 class FakeRetriever:
@@ -47,28 +48,57 @@ class KeywordEncoder:
         return vectors / np.where(norms == 0, 1, norms)
 
 
+def _write_csv(path: Path, fieldnames: list[str], rows: list[dict[str, object]]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def test_loader_drops_empty_and_duplicate_rows(tmp_path: Path) -> None:
     path = tmp_path / "faq.csv"
-    pd.DataFrame(
+    _write_csv(
+        path,
+        ["question", "answer"],
         [
             {"question": " What courses? ", "answer": " B.Tech "},
             {"question": "what courses?", "answer": "b.tech"},
             {"question": "", "answer": "Missing question"},
             {"question": "Missing answer", "answer": None},
-        ]
-    ).to_csv(path, index=False)
+        ],
+    )
 
     documents = load_faq_dataset(path)
 
     assert len(documents) == 1
+    assert documents[0].source_id == 0
     assert documents[0].question == "What courses?"
     assert documents[0].answer == "B.Tech"
     assert "Question: What courses?" in documents[0].text
 
 
+def test_loader_supports_json_and_preserves_source_ids(tmp_path: Path) -> None:
+    path = tmp_path / "faq.json"
+    path.write_text(
+        json.dumps(
+            [
+                {"question": "", "answer": "Ignored"},
+                {"question": "Library hours?", "answer": "8am to 10pm"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    documents = load_faq_dataset(path)
+
+    assert len(documents) == 1
+    assert documents[0].source_id == 1
+    assert documents[0].question == "Library hours?"
+
+
 def test_loader_rejects_missing_required_columns(tmp_path: Path) -> None:
     path = tmp_path / "invalid.csv"
-    pd.DataFrame([{"prompt": "Question"}]).to_csv(path, index=False)
+    _write_csv(path, ["prompt"], [{"prompt": "Question"}])
 
     with pytest.raises(ValueError, match="missing required column"):
         load_faq_dataset(path)
@@ -133,3 +163,20 @@ def test_faiss_retrieval_returns_matching_source_and_filters_weak_matches() -> N
     assert [result.document.source_id for result in matching] == [2]
     assert matching[0].score == pytest.approx(1.0)
     assert unrelated == []
+
+
+def test_onnx_mean_pool_ignores_padding_and_normalizes() -> None:
+    token_embeddings = np.array(
+        [[[3.0, 0.0], [1.0, 4.0], [100.0, 100.0]]],
+        dtype=np.float32,
+    )
+    attention_mask = np.array([[1, 1, 0]], dtype=np.int64)
+
+    pooled = OnnxSentenceEncoder._mean_pool(
+        token_embeddings, attention_mask, normalize=True
+    )
+
+    expected = np.array([[2.0, 2.0]], dtype=np.float32)
+    expected /= np.linalg.norm(expected, axis=1, keepdims=True)
+    assert pooled.shape == (1, 2)
+    assert np.allclose(pooled, expected)
